@@ -192,8 +192,11 @@ public:
         m_statusChip->setStyleSheet(QString("color: %1; font: 600 12px monospace; padding: 4px 12px; border: 1px solid %2; border-radius: 999px; background: %3;").arg(DIM, LINE, PANEL));
         m_clock = new QLabel("");
         m_clock->setStyleSheet("color: #8b96a5; font: 12px monospace;");
+        m_liveLabel = new QLabel("");
+        m_liveLabel->setStyleSheet("font: 700 16px monospace; color: #f2b84b;");
         header->addWidget(title);
         header->addStretch();
+        header->addWidget(m_liveLabel);
         header->addWidget(m_statusChip);
         header->addWidget(m_clock);
         layout->addLayout(header);
@@ -305,19 +308,28 @@ private:
         setCardValue(4, QString::number(totalTok));
         setCardValue(5, fmtUptime(uptime));
 
-        // graph: rolling buffer of latest decode tok/s, accumulated across ticks
-        auto decode = s["decode"].toArray();
-        if (!decode.isEmpty()) {
-            auto last = decode.last().toObject();
-            auto pts = last["points"].toArray();
-            if (!pts.isEmpty()) {
-                auto p = pts.last().toArray();
-                if (p.size() >= 2) {
-                    m_series.append({QDateTime::currentMSecsSinceEpoch() / 1000.0, p[1].toDouble()});
-                    double cutoff = m_series.last().first - 600.0;
-                    while (!m_series.isEmpty() && m_series.first().first < cutoff) m_series.removeFirst();
+        // graph: rolling buffer of current decode tok/s, accumulated across ticks.
+        // Prefer the live request's tok_s (real-time); fall back to the last decode point.
+        double currentRate = -1.0;
+        auto liveArr = s["live"].toArray();
+        if (!liveArr.isEmpty()) {
+            currentRate = liveArr.first().toObject()["tok_s"].toDouble();
+        }
+        if (currentRate < 0) {
+            auto decode = s["decode"].toArray();
+            if (!decode.isEmpty()) {
+                auto last = decode.last().toObject();
+                auto pts = last["points"].toArray();
+                if (!pts.isEmpty()) {
+                    auto p = pts.last().toArray();
+                    if (p.size() >= 2) currentRate = p[1].toDouble();
                 }
             }
+        }
+        if (currentRate >= 0) {
+            m_series.append({QDateTime::currentMSecsSinceEpoch() / 1000.0, currentRate});
+            double cutoff = m_series.last().first - 600.0;
+            while (!m_series.isEmpty() && m_series.first().first < cutoff) m_series.removeFirst();
         }
         if (m_series.size() >= 2) m_graph->setSeries(m_series, QColor(63, 185, 80), "DECODE tok/s");
 
@@ -366,6 +378,15 @@ private:
                          .arg(live["tok_s"].toDouble()));
         m_engineLabel->setText(lines.join("\n"));
 
+        // live token counter in header
+        if (live["phase"].isString() && !live["phase"].toString().isEmpty()) {
+            m_liveLabel->setText(QString("%1 tok  %.1f tok/s")
+                                 .arg(live["generated"].toInt())
+                                 .arg(live["tok_s"].toDouble()));
+        } else {
+            m_liveLabel->setText("");
+        }
+
         // static data in the chart's lower-left corner: port out + model served
         QUrl base(m_poller->baseUrl());
         QString staticInfo = QString("port out: %1\nmodel: %2")
@@ -385,6 +406,7 @@ private:
     FlowCanvas* m_flow = nullptr;
     QLabel* m_statusChip = nullptr;
     QLabel* m_clock = nullptr;
+    QLabel* m_liveLabel = nullptr;
     QLabel* m_engineLabel = nullptr;
     QLabel* m_recentLabel = nullptr;
     QFrame* m_enginePanel = nullptr;
