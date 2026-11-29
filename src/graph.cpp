@@ -22,7 +22,7 @@ void Graph::paintEvent(QPaintEvent*) {
     if (!m_topWords.isEmpty()) {
         p.setPen(QColor(139, 150, 165));
         p.setFont(QFont("monospace", 9));
-        p.drawText(QRect(width() - 260, height() - 96, 252, 92), Qt::AlignRight | Qt::AlignBottom, m_topWords);
+        p.drawText(QRect(width() - 320, height() - 110, 312, 106), Qt::AlignRight | Qt::AlignBottom, m_topWords);
     }
     if (m_points.size() < 2) {
         p.setPen(QColor(139, 150, 165));

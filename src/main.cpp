@@ -55,12 +55,17 @@ static QString promptText(const QJsonValue& prompt) {
 }
 
 static QString topWords(int n = 6, int entries = 10) {
-    QDir dir(QDir::homePath() + "/projects/LLMproxy");
+    QDir dir(QDir::homePath() + "/.local/state/llmproxy");
     auto files = dir.entryList({"llmproxy-*.jsonl"}, QDir::Files, QDir::Time);
     if (files.isEmpty()) return "top words: (no log)";
     QFile f(dir.absoluteFilePath(files.first()));
     if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) return "top words: (unreadable)";
+    // Only read the tail of the file — we only care about the last 10 minutes.
+    qint64 size = f.size();
+    qint64 tail = qMin(size, (qint64)2 * 1024 * 1024);
+    f.seek(size - tail);
     QStringList lines = QString::fromUtf8(f.readAll()).split('\n', Qt::SkipEmptyParts);
+    if (tail < size && !lines.isEmpty()) lines.removeFirst();  // drop partial first line
     QStringList filtered;
     double cutoff = QDateTime::currentSecsSinceEpoch() - 600;
     for (const auto& line : lines) {
@@ -339,11 +344,11 @@ private:
         QStringList lines;
         for (int i = 0; i < qMin(5, last.size()); ++i) {
             auto o = last[i].toObject();
-            lines.append(QString("#%1  %2  %3 tok  %.1f tok/s  ttft %1ms")
+            lines.append(QString("#%1  %2  %3 tok  %4 tok/s  ttft %5ms")
                          .arg(o["id"].toInt())
                          .arg(o["model"].toString().left(22))
                          .arg(o["tokens"].toInt())
-                         .arg(o["tok_s"].toDouble())
+                         .arg(QString::number(o["tok_s"].toDouble(), 'f', 1))
                          .arg(o["ttft_ms"].toInt()));
         }
         m_recentLabel->setText(lines.join("\n"));
@@ -371,18 +376,18 @@ private:
                      .arg(eng["sessions"].toInt()));
         lines.append(QString("state: %1  queued: %2").arg(live["state"].toString()).arg(live["queued"].toInt()));
         if (live["phase"].isString() && !live["phase"].toString().isEmpty())
-            lines.append(QString("phase: %1  gen: %2/%3  %.1f tok/s")
+            lines.append(QString("phase: %1  gen: %2/%3  %4 tok/s")
                          .arg(live["phase"].toString())
                          .arg(live["generated"].toInt())
                          .arg(live["max_tokens"].toInt())
-                         .arg(live["tok_s"].toDouble()));
+                         .arg(QString::number(live["tok_s"].toDouble(), 'f', 1)));
         m_engineLabel->setText(lines.join("\n"));
 
         // live token counter in header
         if (live["phase"].isString() && !live["phase"].toString().isEmpty()) {
-            m_liveLabel->setText(QString("%1 tok  %.1f tok/s")
+            m_liveLabel->setText(QString("%1 tok  %2 tok/s")
                                  .arg(live["generated"].toInt())
-                                 .arg(live["tok_s"].toDouble()));
+                                 .arg(QString::number(live["tok_s"].toDouble(), 'f', 1)));
         } else {
             m_liveLabel->setText("");
         }
@@ -392,7 +397,8 @@ private:
         QString staticInfo = QString("port out: %1\nmodel: %2")
                              .arg(base.port())
                              .arg(eng["model"].toString());
-        m_graph->setTopWords(topWords());
+        auto tw = topWords();
+        m_graph->setTopWords(tw);
         m_graph->setStaticInfo(staticInfo);
     }
 
