@@ -99,7 +99,8 @@ void Graph::paintEvent(QPaintEvent*) {
         QString txt = QString("%1 %2").arg(isMax ? "max" : "min").arg(QString::number(v, 'f', 1));
         double ty = isMax ? pt.y() - 18 : pt.y() + 8;
         ty = qBound(0.0, ty, (double)height() - 14);
-        QRectF tr(pt.x() - 30, ty, 60, 14);
+        double tx = qBound(0.0, pt.x() - 30, (double)width() - 60);
+        QRectF tr(tx, ty, 60, 14);
         p.drawText(tr, Qt::AlignCenter, txt);
     }
 
