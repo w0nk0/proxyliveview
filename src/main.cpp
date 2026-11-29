@@ -54,31 +54,55 @@ static QString promptText(const QJsonValue& prompt) {
     return prompt.toVariant().toString();
 }
 
-static QString topWords(int n = 10, int entries = 10) {
+static QString topWords(int n = 6, int entries = 10) {
     QDir dir(QDir::homePath() + "/projects/LLMproxy");
     auto files = dir.entryList({"llmproxy-*.jsonl"}, QDir::Files, QDir::Time);
     if (files.isEmpty()) return "top words: (no log)";
     QFile f(dir.absoluteFilePath(files.first()));
     if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) return "top words: (unreadable)";
     QStringList lines = QString::fromUtf8(f.readAll()).split('\n', Qt::SkipEmptyParts);
+    QStringList filtered;
+    double cutoff = QDateTime::currentSecsSinceEpoch() - 600;
+    for (const auto& line : lines) {
+        auto doc = QJsonDocument::fromJson(line.toUtf8());
+        if (!doc.isObject()) continue;
+        auto t = doc.object()["t"].toString();
+        auto dt = QDateTime::fromString(t, "yyyy-MM-dd HH:mm:ss");
+        if (dt.isValid() && dt.toSecsSinceEpoch() >= cutoff) filtered.append(line);
+    }
+    lines = filtered;
+    if (lines.isEmpty()) return "(no entries in last 10 min)";
     if (lines.size() > entries) lines = lines.mid(lines.size() - entries);
-    QMap<QString, int> counts;
     QRegularExpression wordRe("[a-zA-Z][a-zA-Z']{1,}");
+    QMap<QString, int> counts;
+    QMap<QString, int> entryHits;
+    int valid = 0;
     for (const auto& line : lines) {
         auto doc = QJsonDocument::fromJson(line.toUtf8());
         if (!doc.isObject()) continue;
         auto o = doc.object();
         QString text = promptText(o["prompt"]) + " " + o["out"].toString();
+        QSet<QString> seen;
         auto it = wordRe.globalMatch(text.toLower());
-        while (it.hasNext()) { counts[it.next().captured()] += 1; }
+        while (it.hasNext()) {
+            auto w = it.next().captured();
+            counts[w] += 1;
+            seen.insert(w);
+        }
+        for (const auto& w : seen) entryHits[w] += 1;
+        valid++;
     }
     QList<QPair<QString, int>> sorted;
-    for (auto it = counts.cbegin(); it != counts.cend(); ++it) sorted.append({it.key(), it.value()});
+    for (auto it = counts.cbegin(); it != counts.cend(); ++it) {
+        // skip words that appeared in every entry (uninformative)
+        if (entryHits.value(it.key()) >= valid) continue;
+        sorted.append({it.key(), it.value()});
+    }
     std::sort(sorted.begin(), sorted.end(), [](const QPair<QString,int>& a, const QPair<QString,int>& b){ return a.second > b.second; });
     QStringList parts;
     for (int i = 0; i < qMin(n, sorted.size()); ++i)
         parts.append(QString("%1 (%2)").arg(sorted[i].first).arg(sorted[i].second));
-    return "top words: " + parts.join("  ");
+    return parts.join("\n");
 }
 
 static QString fmtUptime(double s) {
@@ -289,8 +313,9 @@ private:
             if (!pts.isEmpty()) {
                 auto p = pts.last().toArray();
                 if (p.size() >= 2) {
-                    m_series.append(p[1].toDouble());
-                    while (m_series.size() > 120) m_series.removeFirst();
+                    m_series.append({QDateTime::currentMSecsSinceEpoch() / 1000.0, p[1].toDouble()});
+                    double cutoff = m_series.last().first - 600.0;
+                    while (!m_series.isEmpty() && m_series.first().first < cutoff) m_series.removeFirst();
                 }
             }
         }
@@ -343,10 +368,10 @@ private:
 
         // static data in the chart's lower-left corner: port out + model served
         QUrl base(m_poller->baseUrl());
-        QString staticInfo = QString("port out: %1\nmodel: %2\n%3")
+        QString staticInfo = QString("port out: %1\nmodel: %2")
                              .arg(base.port())
-                             .arg(eng["model"].toString())
-                             .arg(topWords());
+                             .arg(eng["model"].toString());
+        m_graph->setTopWords(topWords());
         m_graph->setStaticInfo(staticInfo);
     }
 
@@ -366,7 +391,7 @@ private:
     QFrame* m_recentPanel = nullptr;
     QFrame* m_cards[6] = {};
     QJsonObject m_lastStats;
-    QVector<double> m_series;
+    QVector<QPair<double, double>> m_series;
     QTimer m_animTimer;
     double m_animT = 0;
 };
